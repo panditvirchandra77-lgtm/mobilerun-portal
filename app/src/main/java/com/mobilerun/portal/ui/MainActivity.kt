@@ -74,6 +74,7 @@ import androidx.core.net.toUri
 class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
 
     private lateinit var binding: ActivityMainBinding
+    private var customProviderCard: com.mobilerun.portal.customprovider.CustomProviderCard? = null
     private lateinit var skydiveCard: SkydiveCard
 
     private var responseText: String = ""
@@ -177,6 +178,9 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
             onRetryModels = { refreshTaskPromptUi(forceReloadModels = true) },
         )
         skydiveCard = SkydiveCard(this)
+        customProviderCard = com.mobilerun.portal.customprovider.CustomProviderCard(this).also {
+            it.attach(binding.customProviderContainer)
+        }
         taskLaunchCoordinator = PortalTaskLaunchCoordinator(this, portalCloudClient)
         PortalTaskStateMonitor.initialize(this)
         taskPromptCardController.applySettings(
@@ -341,6 +345,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
 
     override fun onDestroy() {
         skydiveCard.release()
+        customProviderCard?.release()
         unregisterTaskPromptStateReceiver()
         deviceSignIn.dismiss()
         super.onDestroy()

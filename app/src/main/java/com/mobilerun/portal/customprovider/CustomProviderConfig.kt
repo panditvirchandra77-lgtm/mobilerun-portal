@@ -1,0 +1,73 @@
+package com.mobilerun.portal.customprovider
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKeys
+
+/**
+ * Settings for the "Custom Provider (own brain)" agent.
+ * Base URL / model / flags live in normal prefs; the API key lives only in
+ * EncryptedSharedPreferences (AES256, master key in Android Keystore).
+ */
+class CustomProviderConfig(context: Context) {
+    companion object {
+        private const val TAG = "CustomProviderConfig"
+        private const val PREFS = "custom_provider"
+        private const val SECURE_PREFS = "custom_provider_secure"
+        private const val KEY_BASE_URL = "base_url"
+        private const val KEY_MODEL = "model"
+        private const val KEY_GOAL = "goal"
+        private const val KEY_SCREENSHOT = "send_screenshot"
+        private const val KEY_API_KEY = "api_key"
+        const val DEFAULT_BASE_URL = "https://nebula-claw.tailed4b62.ts.net/v1"
+        const val DEFAULT_MODEL = "openclaw/main"
+    }
+
+    private val appContext = context.applicationContext
+    private val prefs: SharedPreferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private val securePrefs: SharedPreferences? by lazy {
+        try {
+            val alias = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC)
+            EncryptedSharedPreferences.create(
+                SECURE_PREFS,
+                alias,
+                appContext,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+            )
+        } catch (e: Exception) {
+            Log.e(TAG, "Encrypted prefs unavailable", e)
+            null
+        }
+    }
+
+    val secureStorageAvailable: Boolean get() = securePrefs != null
+
+    var baseUrl: String
+        get() = prefs.getString(KEY_BASE_URL, DEFAULT_BASE_URL) ?: DEFAULT_BASE_URL
+        set(value) = prefs.edit().putString(KEY_BASE_URL, value.trim().trimEnd('/')).apply()
+
+    var model: String
+        get() = prefs.getString(KEY_MODEL, DEFAULT_MODEL)?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL
+        set(value) = prefs.edit().putString(KEY_MODEL, value.trim()).apply()
+
+    var goal: String
+        get() = prefs.getString(KEY_GOAL, "") ?: ""
+        set(value) = prefs.edit().putString(KEY_GOAL, value).apply()
+
+    var sendScreenshot: Boolean
+        get() = prefs.getBoolean(KEY_SCREENSHOT, false)
+        set(value) = prefs.edit().putBoolean(KEY_SCREENSHOT, value).apply()
+
+    /** Never logged. Empty when not set or when secure storage is unavailable. */
+    var apiKey: String
+        get() = securePrefs?.getString(KEY_API_KEY, "") ?: ""
+        set(value) {
+            securePrefs?.edit()?.putString(KEY_API_KEY, value.trim())?.apply()
+        }
+
+    val hasApiKey: Boolean get() = apiKey.isNotEmpty()
+}

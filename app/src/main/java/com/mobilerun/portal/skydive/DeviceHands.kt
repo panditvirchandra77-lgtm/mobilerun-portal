@@ -228,6 +228,7 @@ internal class DeviceHands(
     companion object {
         val BLOCKED = setOf(
             "com.mobilerun.portal",
+            com.mobilerun.portal.BuildConfig.APPLICATION_ID,
             "com.android.permissioncontroller", "com.google.android.permissioncontroller",
             "com.android.packageinstaller", "com.google.android.packageinstaller",
         )

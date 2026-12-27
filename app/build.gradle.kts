@@ -8,7 +8,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.mobilerun.portal"
+        applicationId = "com.mobilerun.portal.vilas"
         minSdk = 26
         targetSdk = 34
         versionCode = (project.findProperty("versionCode") as String).toInt()
@@ -19,7 +19,7 @@ android {
 
         val updateFeedUrl =
             (project.findProperty("updateFeedUrl") as String?)
-                ?: "https://github.com/droidrun/mobilerun-portal/releases/latest/download/latest.json"
+                ?: "https://github.com/panditvirchandra77-lgtm/mobilerun-portal/releases/latest/download/latest.json"
         buildConfigField(
             "String",
             "UPDATE_FEED_URL",
@@ -87,6 +87,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.zxing.core)
     implementation(libs.mediapipe.tasks.audio)
+    implementation(libs.androidx.security.crypto)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.mockk)

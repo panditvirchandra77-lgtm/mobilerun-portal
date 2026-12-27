@@ -118,6 +118,12 @@
             android:foregroundServiceType="mediaProjection" />
 
         <service
+            android:name=".customprovider.CustomProviderAgentService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name=".keepalive.KeepAliveService"
             android:enabled="true"
             android:exported="false"
