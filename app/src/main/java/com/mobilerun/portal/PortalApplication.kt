@@ -23,6 +23,11 @@ class PortalApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 1.1.3-fix (Glasswing): always the light theme (light background, dark text, blue accent),
+        // even when the phone is in dark mode.
+        androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO,
+        )
         val configManager = ConfigManager.getInstance(this)
         configManager.onCloudSessionDropped = { token -> DeviceCodeAuthClient().signOut(token) }
         configManager.onSmsReset = { SmsStore.getInstance(this).resetKeepingRecentAsync() }

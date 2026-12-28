@@ -2,6 +2,7 @@ package com.mobilerun.portal.kore.live
 
 import android.util.Log
 import com.mobilerun.portal.kore.KoreLog
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -20,15 +21,21 @@ class LiveClient(private val http: OkHttpClient) {
     }
 
     @Volatile private var socket: WebSocket? = null
+    @Volatile private var apiKey: String = ""
+
+    private fun scrub(s: String): String = if (apiKey.length >= 8) s.replace(apiKey, "<key>") else s
     /** True only after the server's setupComplete; nothing but setup may go out before it. */
     @Volatile private var ready = false
 
     fun connect(apiKey: String, setup: LiveProtocol.Setup, listener: Listener) {
         close()
-        // The key goes in a header, not the URL, so it never shows up in logs.
+        // 1.1.3-fix: key as the documented `?key=` query param (ai.google.dev Live WebSocket guide).
+        // OkHttp does not log URLs; every error text is passed through [scrub] so the key never shows.
+        this.apiKey = apiKey
+        // HttpUrl only knows http(s); OkHttp upgrades https -> wss for newWebSocket.
+        val url = URL.replaceFirst("wss://", "https://").toHttpUrl().newBuilder().addQueryParameter("key", apiKey).build()
         val request = Request.Builder()
-            .url(URL)
-            .header("x-goog-api-key", apiKey)
+            .url(url)
             .build()
         ready = false
         val ws = http.newWebSocket(request, object : WebSocketListener() {
@@ -57,7 +64,7 @@ class LiveClient(private val http: OkHttpClient) {
             private fun report(webSocket: WebSocket, code: Int, reason: String) {
                 if (socket !== webSocket) return
                 socket = null
-                val problem = LiveProtocol.describeClose(code, reason)
+                val problem = scrub(LiveProtocol.describeClose(code, reason))
                 Log.w(KoreLog.TAG, "live socket closed: $problem")
                 listener.onClosed(problem)
             }
@@ -69,6 +76,7 @@ class LiveClient(private val http: OkHttpClient) {
                     .replace(Regex("\\s+"), " ")
                 var problem = LiveProtocol.describeFailure(response?.code, t)
                 if (body.isNotBlank()) problem += " body: $body"
+                problem = scrub(problem)
                 Log.w(KoreLog.TAG, "live socket failed: $problem")
                 listener.onClosed(problem)
             }
@@ -76,6 +84,7 @@ class LiveClient(private val http: OkHttpClient) {
         socket = ws
         // Queued first, so setup is the first frame on the wire (WS 1007 otherwise).
         ws.send(LiveProtocol.setupMessage(setup))
+        Log.i(KoreLog.TAG, "live connect model=${setup.model}")
     }
 
     fun send(message: String) {

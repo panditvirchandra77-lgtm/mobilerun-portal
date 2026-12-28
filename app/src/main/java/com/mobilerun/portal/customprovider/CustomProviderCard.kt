@@ -19,6 +19,9 @@ import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.mobilerun.portal.R
+import com.mobilerun.portal.ui.PressFeedback
+import android.text.Editable
+import android.text.TextWatcher
 import java.util.concurrent.Executors
 
 /**
@@ -39,14 +42,17 @@ class CustomProviderCard(private val activity: Activity) {
     private lateinit var batchCheck: CheckBox
     private lateinit var maxTokensInput: EditText
     private lateinit var testStatus: TextView
-    private lateinit var runButton: Button
-    private lateinit var stopButton: Button
+    private lateinit var runButton: MaterialButton
+    private lateinit var stopButton: MaterialButton
+    private lateinit var testButton: MaterialButton
     private lateinit var logView: TextView
 
     private val listener = CustomProviderAgentState.Listener { running, log ->
         if (!::runButton.isInitialized) return@Listener
-        runButton.isEnabled = !running
+        // 1.1.3-fix: Run doubles as stop while a run is going; Stop is only live while running.
+        PressFeedback.setActive(runButton, running, if (running) "Running… tap to stop" else "Run")
         stopButton.isEnabled = running
+        stopButton.alpha = if (running) 1f else 0.5f
         logView.text = if (log.isEmpty()) "No runs yet." else log.takeLast(60).joinToString("\n")
     }
 
@@ -94,14 +100,14 @@ class CustomProviderCard(private val activity: Activity) {
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
     }
 
-    private fun button(text: String, onClick: () -> Unit) = MaterialButton(activity).apply {
+    private fun button(text: String, onClick: () -> Unit) = PressFeedback.apply(MaterialButton(activity).apply {
         this.text = text
         isAllCaps = false
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
             marginEnd = dp(6)
         }
-    }
+    })
 
     private fun build(): View {
         val card = MaterialCardView(activity).apply {
@@ -165,8 +171,11 @@ class CustomProviderCard(private val activity: Activity) {
         col.addView(screenshotCheck)
 
         val row1 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        row1.addView(button("Save") { save(); testStatus.text = "Saved" })
-        row1.addView(button("Test") { test() })
+        row1.addView(button("Save") {}.also { b ->
+            b.setOnClickListener { save(); testStatus.text = "Saved"; PressFeedback.flash(b, "Saved ✓", "Save") }
+        })
+        testButton = button("Test") { test() }
+        row1.addView(testButton)
         col.addView(row1)
 
         testStatus = label("", 12f).apply { setTextColor(color(R.color.text_gray)) }
@@ -175,20 +184,30 @@ class CustomProviderCard(private val activity: Activity) {
         col.addView(label("Goal"))
         goalInput = input("e.g. Open Settings and turn on Wi-Fi", config.goal, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE, multiLine = true)
         col.addView(goalInput)
+        // 1.1.3-fix: the saved goal always mirrors the field, so a cleared field can never replay an old goal.
+        goalInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(s: Editable?) { config.goal = s?.toString().orEmpty() }
+        })
 
         val row2 = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
-        runButton = button("Run") { run() }
-        stopButton = button("Stop") { CustomProviderAgentService.stop(activity) }.apply { isEnabled = false }
+        runButton = button("Run") {
+            if (CustomProviderAgentState.running) CustomProviderAgentService.stop(activity) else run()
+        }
+        stopButton = button("Stop") { CustomProviderAgentService.stop(activity) }.apply { isEnabled = false; alpha = 0.5f }
         row2.addView(runButton)
         row2.addView(stopButton)
-        row2.addView(button("Clear log") { CustomProviderAgentState.clear() })
+        // 1.1.3-fix: Clear = clear log + goal field + saved goal + last result.
+        row2.addView(button("Clear") { clearAll() })
         col.addView(row2)
 
         logView = TextView(activity).apply {
             typeface = Typeface.MONOSPACE
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setTextColor(color(R.color.text_white))
-            setBackgroundColor(color(R.color.task_prompt_input_surface))
+            // 1.1.3-fix light theme: dark text on a light grey monospace box.
+            setTextColor(android.graphics.Color.parseColor("#1F2328"))
+            setBackgroundColor(android.graphics.Color.parseColor("#EEF0F3"))
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setTextIsSelectable(true)
             text = "No runs yet."
@@ -227,6 +246,7 @@ class CustomProviderCard(private val activity: Activity) {
         val base = config.baseUrl
         val key = config.apiKey
         testStatus.text = "Testing $base/models …"
+        PressFeedback.setBusy(testButton, true, "Testing…")
         io.execute {
             val msg = try {
                 val (ok, text) = CustomProviderClient(base, key, 20).testModels()
@@ -235,6 +255,7 @@ class CustomProviderCard(private val activity: Activity) {
                 "❌ ${e.javaClass.simpleName}: ${e.message}"
             }
             main.post {
+                PressFeedback.setBusy(testButton, false, "Test")
                 testStatus.text = msg
                 // Until the user picks a model by hand, Test also selects the fastest one.
                 if (msg.startsWith("✅") && !config.modelUserSet) pickModel(autoApply = true)
@@ -295,6 +316,17 @@ class CustomProviderCard(private val activity: Activity) {
                     .show()
             }
         }
+    }
+
+    /** 1.1.3-fix: the goal exactly as typed right now (Talk on the Nebula card uses this). */
+    fun currentGoal(): String = if (::goalInput.isInitialized) goalInput.text.toString().trim() else ""
+
+    private fun clearAll() {
+        if (CustomProviderAgentState.running) CustomProviderAgentService.stop(activity)
+        goalInput.setText("")
+        config.goal = ""
+        CustomProviderAgentState.clear()
+        testStatus.text = "Cleared (log + goal)"
     }
 
     private fun run() {

@@ -61,6 +61,8 @@ class KoreSession private constructor(private val app: Context) : LiveClient.Lis
     @Volatile private var lastProgressAt = 0L
     @Volatile private var lastProgressStep = 0
     @Volatile private var retries = 0
+    @Volatile private var modelInUse = KoreSettings.DEFAULT_MODEL
+    @Volatile private var triedAlternate = false
 
     // echo gate
     @Volatile private var echoGateOn = true
@@ -90,22 +92,43 @@ class KoreSession private constructor(private val app: Context) : LiveClient.Lis
 
     // ---------------------------------------------------------------- lifecycle
 
-    /** Called by KoreService (microphone foreground service). */
+    /** Called by KoreService (microphone foreground service). Never throws; failures go to the status line. */
     fun start() {
         if (wanted) return
+        try {
+            startInner()
+        } catch (t: Throwable) {
+            Log.e(KoreLog.TAG, "kore: start crashed", t)
+            runCatching { mic.stop() }
+            runCatching { route.release() }
+            wanted = false
+            update { it.copy(phase = Phase.Off, problem = "${t.javaClass.simpleName}: ${t.message.orEmpty().take(160)}") }
+        }
+    }
+
+    /** UI / service side problem (permission, service start) shown as "Kore error: …". */
+    fun reportProblem(problem: String) {
+        update { it.copy(phase = if (wanted) it.phase else Phase.Off, problem = problem) }
+    }
+
+    fun clearProblem() = update { it.copy(problem = null) }
+
+    private fun startInner() {
         val key = vault.geminiKey()
         if (key == null) {
-            update { it.copy(phase = Phase.Off, problem = "Gemini key nahi hai. Nebula card me key daalo.") }
+            update { it.copy(phase = Phase.Off, problem = "Gemini key nahi hai (ya decrypt nahi hui). Key dobara daalo aur Save dabao.") }
             return
         }
         wanted = true
         retries = 0
+        triedAlternate = false
+        modelInUse = KoreSettings.model(app)
         resumeHandle = null
         echoGateOn = KoreSettings.echoGate(app)
         bargeThreshold = KoreSettings.bargeInThreshold(app)
         echoTailMs = KoreSettings.echoTailMs(app)
         echoRms = 0.0; loudRun = 0; held.clear(); bargeOpenUntil = 0L; gatedChunks = 0
-        update { UiState(phase = Phase.Connecting) }
+        update { UiState(phase = Phase.Connecting, problem = null) }
         // Call-style audio before the mic opens, so the platform AEC gets Kore's voice as reference.
         route.acquire()
         speaker.voiceComm = true
@@ -113,11 +136,11 @@ class KoreSession private constructor(private val app: Context) : LiveClient.Lis
             route.release()
             speaker.voiceComm = false
             wanted = false
-            update { it.copy(phase = Phase.Off, problem = "Mic open nahi hua (permission ya busy).") }
+            update { it.copy(phase = Phase.Off, problem = "Mic open nahi hua (RECORD_AUDIO permission nahi, ya mic koi aur app use kar raha hai).") }
             return
         }
         update { it.copy(micSource = "${mic.source} ${mic.effects}") }
-        Log.i(KoreLog.TAG, "kore: start echoGate=$echoGateOn barge=$bargeThreshold tail=${echoTailMs}ms mic=${mic.source} fx=${mic.effects}")
+        Log.i(KoreLog.TAG, "kore: start model=$modelInUse echoGate=$echoGateOn barge=$bargeThreshold tail=${echoTailMs}ms mic=${mic.source} fx=${mic.effects}")
         CustomProviderAgentState.addResultListener(resultListener)
         CustomProviderAgentState.addListener(logListener)
         connect(key)
@@ -125,7 +148,7 @@ class KoreSession private constructor(private val app: Context) : LiveClient.Lis
 
     private fun connect(key: String) {
         val setup = LiveProtocol.Setup(
-            model = KoreSettings.model(app),
+            model = modelInUse,
             systemInstruction = SYSTEM,
             voice = "Kore",
             languages = emptyList(),
@@ -247,6 +270,8 @@ class KoreSession private constructor(private val app: Context) : LiveClient.Lis
         when (event) {
             LiveEvent.SetupComplete -> {
                 retries = 0
+                // Remember a model that actually worked (e.g. after the automatic fallback).
+                if (modelInUse != KoreSettings.model(app)) KoreSettings.setModel(app, modelInUse)
                 update { it.copy(phase = if (goalRunning) Phase.Working else Phase.Listening, problem = null) }
             }
             is LiveEvent.Audio -> {
@@ -297,7 +322,23 @@ class KoreSession private constructor(private val app: Context) : LiveClient.Lis
         if (!wanted) return
         Log.w(KoreLog.TAG, "kore: closed ${problem ?: "-"}")
         val key = vault.geminiKey()
-        if (key != null && retries < 3 && problem != null && !problem.contains("rejected the key")) {
+        // 1.1.3-fix: model refused (not found / not supported for bidi) -> try the other GA Live model once.
+        val p = problem.orEmpty().lowercase()
+        val modelRefused = ("model" in p && ("not found" in p || "not supported" in p || "invalid" in p || "unsupported" in p)) ||
+            "is not found" in p
+        if (key != null && modelRefused && !triedAlternate) {
+            val alt = KoreSettings.alternateModel(modelInUse)
+            if (alt != null && alt != modelInUse) {
+                triedAlternate = true
+                Log.w(KoreLog.TAG, "kore: model $modelInUse refused, trying $alt")
+                update { it.copy(phase = Phase.Connecting, problem = "Model $modelInUse refused, trying $alt…") }
+                modelInUse = alt
+                resumeHandle = null
+                main.postDelayed({ if (wanted) connect(key) }, 500L)
+                return
+            }
+        }
+        if (key != null && retries < 3 && problem != null && !problem.contains("rejected the key") && !modelRefused) {
             retries++
             update { it.copy(phase = Phase.Connecting, problem = "Reconnect ($retries/3): $problem") }
             main.postDelayed({ if (wanted) connect(key) }, 2000L * retries)

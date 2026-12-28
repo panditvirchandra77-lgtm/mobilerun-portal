@@ -20,6 +20,8 @@ import android.util.Log
 class KoreService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
+    private var fgError: String? = null
+
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
@@ -42,13 +44,21 @@ class KoreService : Service() {
                 startForeground(ID, n)
             }
         } catch (e: Exception) {
-            Log.w(KoreLog.TAG, "kore: startForeground failed: ${e.javaClass.simpleName}")
+            // 1.1.3-fix: was swallowed silently. Android 14+ refuses a microphone FGS without
+            // RECORD_AUDIO granted / app in foreground; show it on the card instead.
+            Log.w(KoreLog.TAG, "kore: startForeground failed: ${e.javaClass.simpleName}: ${e.message}")
+            fgError = "mic service start refused (${e.javaClass.simpleName}: ${e.message.orEmpty().take(140)})"
         }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             KoreSession.get(this).stop("stop requested")
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        fgError?.let {
+            KoreSession.get(this).reportProblem(it)
             stopSelf()
             return START_NOT_STICKY
         }

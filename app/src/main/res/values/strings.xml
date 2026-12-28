@@ -717,4 +717,7 @@
     <string name="skydive_error_connection">Lost the connection to ChatGPT</string>
     <string name="skydive_error_share_stopped">Screen sharing stopped</string>
     <string name="skydive_error_time_limit">Skydive stopped after 30 minutes</string>
+    <!-- 1.1.3-fix Glasswing: tiny help texts in Settings -->
+    <string name="glasswing_help_connect_to_host">Phone khud ek outbound WebSocket kholta hai server ki taraf. Default: Mobilerun cloud. Apna wss:// bridge URL + token bhi daal sakte ho.</string>
+    <string name="glasswing_help_developer_mode">Local server ki settings aur ports dikhata hai (HTTP 8080, WebSocket 8081). Normal use me band rakho.</string>
 </resources>

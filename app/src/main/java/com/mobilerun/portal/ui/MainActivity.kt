@@ -189,6 +189,9 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
         customProviderCard = com.mobilerun.portal.customprovider.CustomProviderCard(this).also {
             it.attach(binding.customProviderContainer)
         }
+        // 1.1.3-fix: Talk uses the goal field as it is NOW (never a saved old goal); empty -> Kore voice.
+        nebulaCard.goalProvider = { customProviderCard?.currentGoal().orEmpty() }
+        nebulaCard.onEmptyGoal = { koreControls?.toggleFromOutside() }
         taskLaunchCoordinator = PortalTaskLaunchCoordinator(this, portalCloudClient)
         PortalTaskStateMonitor.initialize(this)
         taskPromptCardController.applySettings(
@@ -349,6 +352,12 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
         updateProductionModeUI()
         refreshTaskPromptUi()
         refreshCreditsBalance()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        koreControls?.onPermissionResult(requestCode)
     }
 
     override fun onDestroy() {

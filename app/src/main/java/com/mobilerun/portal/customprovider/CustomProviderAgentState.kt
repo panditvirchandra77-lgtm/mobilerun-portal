@@ -71,6 +71,7 @@ object CustomProviderAgentState {
 
     fun clear() {
         synchronized(lines) { lines.clear() }
+        lastResult = ""
         notifyListeners()
     }
 

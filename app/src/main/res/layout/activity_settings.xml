@@ -230,6 +230,14 @@
                         android:text="@string/initiate_outbound_connection_label"
                         android:textColor="@color/text_gray"
                         android:textSize="14sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/glasswing_help_connect_to_host"
+                        android:textColor="@color/text_gray"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <com.google.android.material.switchmaterial.SwitchMaterial
@@ -1011,6 +1019,14 @@
                         android:text="@string/settings_show_server_config"
                         android:textColor="@color/text_gray"
                         android:textSize="14sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="@string/glasswing_help_developer_mode"
+                        android:textColor="@color/text_gray"
+                        android:textSize="11sp" />
                 </LinearLayout>
 
                 <com.google.android.material.switchmaterial.SwitchMaterial

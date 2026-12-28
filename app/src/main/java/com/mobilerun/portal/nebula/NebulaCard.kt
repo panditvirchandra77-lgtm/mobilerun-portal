@@ -14,7 +14,7 @@ import com.google.android.material.card.MaterialCardView
 import com.mobilerun.portal.R
 import com.mobilerun.portal.customprovider.CustomProviderAgentService
 import com.mobilerun.portal.customprovider.CustomProviderAgentState
-import com.mobilerun.portal.customprovider.CustomProviderConfig
+import com.mobilerun.portal.ui.PressFeedback
 import java.text.DateFormat
 import java.util.Date
 
@@ -32,6 +32,12 @@ class NebulaCard(private val activity: Activity) {
     private lateinit var confirm: MaterialButton
     private lateinit var disconnect: MaterialButton
     private lateinit var talk: MaterialButton
+
+    /** 1.1.3-fix: the goal field as it is right now (set by MainActivity). Never a saved old goal. */
+    var goalProvider: (() -> String)? = null
+
+    /** 1.1.3-fix: Talk with an empty goal starts Kore voice instead (set by MainActivity). */
+    var onEmptyGoal: (() -> Unit)? = null
 
     /** Set by the Kore voice feature (1.1.3 item 5); null hides the voice button. */
     var extraRow: View? = null
@@ -57,12 +63,12 @@ class NebulaCard(private val activity: Activity) {
 
     private fun color(id: Int) = ContextCompat.getColor(activity, id)
 
-    private fun button(text: String, onClick: () -> Unit) = MaterialButton(activity).apply {
+    private fun button(text: String, onClick: () -> Unit) = PressFeedback.apply(MaterialButton(activity).apply {
         this.text = text
         isAllCaps = false
         setOnClickListener { onClick() }
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(6) }
-    }
+    })
 
     private fun build(): View {
         val card = MaterialCardView(activity).apply {
@@ -135,11 +141,19 @@ class NebulaCard(private val activity: Activity) {
             CustomProviderAgentService.stop(activity)
             return
         }
-        val goal = CustomProviderConfig(activity).goal.trim()
+        // 1.1.3-fix: only the goal typed right now; nothing persisted from an older run is replayed.
+        val goal = goalProvider?.invoke()?.trim().orEmpty()
         if (goal.isEmpty()) {
-            Toast.makeText(app, "Glasswing brain card me Goal likho (ya Kore se bolo)", Toast.LENGTH_LONG).show()
+            val voice = onEmptyGoal
+            if (voice != null) {
+                Toast.makeText(app, "Goal khali hai, Kore voice shuru: goal bolo", Toast.LENGTH_SHORT).show()
+                voice()
+            } else {
+                Toast.makeText(app, "Glasswing brain card me Goal likho (ya Kore se bolo)", Toast.LENGTH_LONG).show()
+            }
             return
         }
+        PressFeedback.setActive(talk, true, "Running… tap to stop")
         CustomProviderAgentService.start(activity, goal)
     }
 
@@ -166,7 +180,8 @@ class NebulaCard(private val activity: Activity) {
         signIn.visibility = if (connected) View.GONE else View.VISIBLE
         confirm.visibility = if (!connected && pending) View.VISIBLE else View.GONE
         disconnect.visibility = if (connected) View.VISIBLE else View.GONE
-        talk.text = if (CustomProviderAgentState.running) "Stop brain" else "Talk (Glasswing brain)"
+        val running = CustomProviderAgentState.running
+        PressFeedback.setActive(talk, running, if (running) "Running… tap to stop" else "Talk (Glasswing brain)")
     }
 
     fun release() {

@@ -52,6 +52,9 @@ class CustomProviderAgentService : Service() {
         private const val MAX_BATCH = 5
         private const val MAX_ELEMENTS = 60
         private const val HISTORY_STEPS = 6
+        private const val RETRY_NUDGE =
+            "Your last reply was cut off or was not valid JSON. Reply again with ONE short JSON object only, " +
+                "no prose, no markdown: {\"t\":\"<=8 words\",\"a\":[<1-3 actions>]}"
 
         fun start(context: Context, goal: String) {
             val i = Intent(context, CustomProviderAgentService::class.java)
@@ -286,16 +289,41 @@ Batch several actions in "a" ONLY when sure the screen will not change between t
                     }
                     continue
                 }
-                val modelMs = System.currentTimeMillis() - tModel
+                var modelMs = System.currentTimeMillis() - tModel
                 if (stopRequested) { log("Stopped"); return }
 
-                val parsed = parseActions(reply)
+                // 1.1.3-fix: cut-off / messy replies are salvaged (complete actions kept) or retried once
+                // with a "one short JSON" nudge instead of wasting the step.
+                val cutOff = client.lastFinishReason == "length" || reply.contains("length limit", ignoreCase = true)
+                var parsed = ReplyParser.parse(reply)
                 if (parsed == null) {
-                    log("Step $step: could not parse reply (${modelMs} ms): ${reply.take(160)}")
-                    history.add("$step: invalid reply (must be one JSON object)")
-                    continue
+                    log("Step $step: reply ${if (cutOff) "cut off" else "not JSON"} (${modelMs} ms), retrying once: ${reply.take(120)}")
+                    val retryMessages = JSONArray(messages.toString()).apply {
+                        put(JSONObject().put("role", "assistant").put("content", reply.take(300)))
+                        put(JSONObject().put("role", "user").put("content", RETRY_NUDGE))
+                    }
+                    val retryTokens = if (maxTokens <= 0) 0 else maxOf(maxTokens, CustomProviderConfig.DEFAULT_MAX_TOKENS)
+                    val t2 = System.currentTimeMillis()
+                    val reply2 = try {
+                        client.chat(model, retryMessages, retryTokens)
+                    } catch (e: Exception) {
+                        if (stopRequested) { log("Stopped"); return }
+                        log("Step $step: retry failed: ${e.message}")
+                        ""
+                    }
+                    modelMs += System.currentTimeMillis() - t2
+                    if (stopRequested) { log("Stopped"); return }
+                    parsed = ReplyParser.parse(reply2)
+                    if (parsed == null) {
+                        log("Step $step: could not parse reply after retry (${modelMs} ms): ${reply2.take(160)}")
+                        history.add("$step: invalid reply (must be ONE short JSON object)")
+                        continue
+                    }
+                } else if (parsed.salvaged) {
+                    log("Step $step: reply ${if (cutOff) "cut off" else "had extra text"}; using ${parsed.actions.size} complete action(s)")
                 }
-                val (thought, all) = parsed
+                val thought = parsed.thought
+                val all = parsed.actions
                 val actions = if (allowBatch) all.take(MAX_BATCH) else all.take(1)
                 if (thought.isNotBlank()) log("Step $step: ${thought.take(200)}")
 
@@ -486,29 +514,9 @@ Batch several actions in "a" ONLY when sure the screen will not change between t
 
     // ---------------------------------------------------------------- actions
 
-    /** Accepts {"t","a":[...]} (1.1.3), {"thought","action":{}} (old) or a bare action. */
-    internal fun parseActions(reply: String): Pair<String, List<JSONObject>>? {
-        val text = reply.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        val start = text.indexOf('{')
-        val end = text.lastIndexOf('}')
-        if (start < 0 || end <= start) return null
-        return try {
-            val obj = JSONObject(text.substring(start, end + 1))
-            val thought = obj.optString("t", obj.optString("thought", ""))
-            val list = mutableListOf<JSONObject>()
-            val arr = obj.optJSONArray("a") ?: obj.optJSONArray("actions")
-            if (arr != null) {
-                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list.add(it) }
-            } else {
-                val single = obj.optJSONObject("a") ?: obj.optJSONObject("action")
-                    ?: if (obj.has("type")) obj else null
-                if (single != null) list.add(single)
-            }
-            if (list.isEmpty()) null else thought to list
-        } catch (_: Exception) {
-            null
-        }
-    }
+    /** Kept for callers/tests of 1.1.3; see [ReplyParser]. */
+    internal fun parseActions(reply: String): Pair<String, List<JSONObject>>? =
+        ReplyParser.parse(reply)?.let { it.thought to it.actions }
 
     private fun dispatcher(service: MobilerunAccessibilityService): ActionDispatcher? =
         try { service.getActionDispatcher() } catch (_: Exception) { null }

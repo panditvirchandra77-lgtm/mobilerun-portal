@@ -24,7 +24,10 @@ class CustomProviderConfig(context: Context) {
         private const val KEY_MODEL_USER_SET = "model_user_set"
         private const val KEY_MAX_TOKENS = "max_tokens"
         private const val KEY_BATCH = "allow_batch"
-        const val DEFAULT_MAX_TOKENS = 300
+        /** 1.1.3-fix: 300 cut replies off ("reached the length limit"); 800 fits a 5-action batch. */
+        const val DEFAULT_MAX_TOKENS = 800
+        private const val OLD_DEFAULT_MAX_TOKENS = 300
+        private const val KEY_MAX_TOKENS_MIGRATED = "max_tokens_migrated_114"
         const val DEFAULT_BASE_URL = "https://nebula-claw.tailed4b62.ts.net/v1"
         const val DEFAULT_MODEL = "openclaw/main"
     }
@@ -65,7 +68,18 @@ class CustomProviderConfig(context: Context) {
 
     /** Reply cap per step (short JSON). 0 = do not send max_tokens. */
     var maxTokens: Int
-        get() = prefs.getInt(KEY_MAX_TOKENS, DEFAULT_MAX_TOKENS)
+        get() {
+            if (!prefs.getBoolean(KEY_MAX_TOKENS_MIGRATED, false)) {
+                // The 1.1.3 default (300) was saved by every Save tap; move it to the new default once.
+                val cur = prefs.getInt(KEY_MAX_TOKENS, DEFAULT_MAX_TOKENS)
+                prefs.edit().apply {
+                    if (cur == OLD_DEFAULT_MAX_TOKENS) putInt(KEY_MAX_TOKENS, DEFAULT_MAX_TOKENS)
+                    putBoolean(KEY_MAX_TOKENS_MIGRATED, true)
+                }.apply()
+                if (cur == OLD_DEFAULT_MAX_TOKENS) return DEFAULT_MAX_TOKENS
+            }
+            return prefs.getInt(KEY_MAX_TOKENS, DEFAULT_MAX_TOKENS)
+        }
         set(value) = prefs.edit().putInt(KEY_MAX_TOKENS, value.coerceIn(0, 4000)).apply()
 
     /** Let the model return several actions in one step. */

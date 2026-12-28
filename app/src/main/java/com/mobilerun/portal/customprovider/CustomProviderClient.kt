@@ -46,6 +46,11 @@ class CustomProviderClient(
     @Volatile
     private var currentCall: Call? = null
 
+    /** finish_reason of the last chat ("stop", "length", …; "" if the gateway sent none). */
+    @Volatile
+    var lastFinishReason: String = ""
+        private set
+
     fun cancel() {
         currentCall?.cancel()
     }
@@ -148,6 +153,7 @@ class CustomProviderClient(
                 val json = JSONObject(body)
                 val choice = json.optJSONArray("choices")?.optJSONObject(0)
                     ?: throw IllegalStateException("No choices in response: ${body.take(300)}")
+                lastFinishReason = choice.optString("finish_reason", "")
                 val msg = choice.optJSONObject("message")
                 val content = msg?.opt("content")
                 return when (content) {
