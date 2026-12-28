@@ -20,6 +20,15 @@
 
 </div>
 
+## Glasswing fork – 1.1.3 (Hinglish note)
+
+- **Nebula login:** ChatGPT Skydive card ki jagah ab **Nebula** card hai. "Sign in with Nebula" dabao → Chrome tab me nebula.gg login → wapas aao. Token auto aaya to save, warna "Nebula connected?" dabao. Disconnect bhi hai. ChatGPT sign-in UI se hata diya (code flag `SHOW_CHATGPT_SKYDIVE` ke peeche).
+- **Glasswing brain fast:** screen list chhoti (sirf kaam ke elements), history kam, fixed 1.5 s wait hata ke "screen badle tab aage", ek step me kai actions (batch), `max_tokens` kam, connection keep-alive. Log me har step ka `⏱ model ms · device ms` dikhta hai. "⚡ Pick" se sabse fast model chuno (Test bhi fastest auto-select karta hai).
+- **Kore se bolo:** 🎤 button dabao, goal bolo → Kore (Gemini Live voice) bolke jawab deti hai aur goal Glasswing brain ko de deti hai; progress/result bolke batati hai. Gemini key Nebula card me daalo (phone pe encrypted rehti hai).
+- APK: har push pe GitHub Actions `portal-glasswing-v1.1.3-gw-N-debug.apk` release banata hai. Details: `HANDOFF.md`.
+
+
+
 ## 👁️ Overview
 Mobilerun Portal is an Android accessibility service that provides real-time visual feedback and data collection for UI elements on the screen. It creates an interactive overlay that highlights clickable, checkable, editable, scrollable, and focusable elements, making it an invaluable tool for UI testing, automation development, and accessibility assessment.
 
