@@ -3,6 +3,8 @@ name: Glasswing Debug APK
 on:
   push:
     branches: [ main ]
+    paths-ignore:
+      - 'HANDOFF.md'
   workflow_dispatch:
 
 permissions:
