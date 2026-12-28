@@ -78,6 +78,8 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
     private lateinit var skydiveCard: SkydiveCard
     /** 1.1.3: the Nebula card takes the ChatGPT Skydive card's place (Skydive kept behind [SHOW_CHATGPT_SKYDIVE]). */
     private lateinit var nebulaCard: com.mobilerun.portal.nebula.NebulaCard
+    /** 1.1.3: "Kore se bolo" voice controls inside the Nebula card. */
+    private var koreControls: com.mobilerun.portal.kore.KoreControls? = null
 
     private var responseText: String = ""
 
@@ -183,6 +185,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
         )
         skydiveCard = SkydiveCard(this)
         nebulaCard = com.mobilerun.portal.nebula.NebulaCard(this)
+        koreControls = com.mobilerun.portal.kore.KoreControls(this).also { nebulaCard.extraRow = it.view }
         customProviderCard = com.mobilerun.portal.customprovider.CustomProviderCard(this).also {
             it.attach(binding.customProviderContainer)
         }
@@ -351,6 +354,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
     override fun onDestroy() {
         skydiveCard.release()
         nebulaCard.release()
+        koreControls?.release()
         customProviderCard?.release()
         unregisterTaskPromptStateReceiver()
         deviceSignIn.dismiss()

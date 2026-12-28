@@ -47,6 +47,7 @@ class CustomProviderAgentService : Service() {
         private const val SETTLE_MIN_MS = 250L
         private const val SETTLE_MAX_MS = 1500L
         private const val SETTLE_POLL_MS = 120L
+        private const val SETTLE_IDLE_MS = 700L
         private const val BATCH_GAP_MS = 350L
         private const val MAX_BATCH = 5
         private const val MAX_ELEMENTS = 60
@@ -56,7 +57,17 @@ class CustomProviderAgentService : Service() {
             val i = Intent(context, CustomProviderAgentService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_GOAL, goal)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i) else context.startService(i)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i) else context.startService(i)
+            } catch (e: Exception) {
+                // 1.1.3: started from the background (e.g. by Kore while another app is on top):
+                // Kore's microphone foreground service keeps the process in the foreground, so a
+                // plain start works; the loop then runs without its own notification.
+                Log.w(TAG, "startForegroundService refused (${e.javaClass.simpleName}), using startService")
+                try { context.startService(i) } catch (e2: Exception) {
+                    CustomProviderAgentState.log("Could not start brain: ${e2.javaClass.simpleName}")
+                }
+            }
         }
 
         fun stop(context: Context) {
@@ -173,10 +184,14 @@ Batch several actions in "a" ONLY when sure the screen will not change between t
             .setContentIntent(openPi)
             .addAction(0, "Stop", stopPi)
             .build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "startForeground refused: ${e.javaClass.simpleName}")
         }
     }
 
@@ -364,6 +379,8 @@ Batch several actions in "a" ONLY when sure the screen will not change between t
         while (!stopRequested && System.currentTimeMillis() - t0 < SETTLE_MAX_MS) {
             val now = try { signature(flatten(service.getVisibleElements())) } catch (_: Exception) { break }
             if (now != before && now == last) break
+            // Nothing moved for a while (e.g. typing into a field that keeps the same layout): go on.
+            if (now == before && last == before && System.currentTimeMillis() - t0 >= SETTLE_IDLE_MS) break
             last = now
             sleepInterruptibly(SETTLE_POLL_MS)
         }

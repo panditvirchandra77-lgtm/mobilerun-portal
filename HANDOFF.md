@@ -41,7 +41,7 @@
 | 2 | Brain loop speed: compact elements (max 60, short kinds, 1-letter flags, dup labels dropped), history 6 steps, fixed 1.5 s sleep → settle-on-change (250 ms min, 1.5 s cap), unchanged screen → reuse screenshot + NOTE to model, batch up to 5 actions (`{"t","a":[..]}`), `max_tokens` 300 + `reasoning_effort: low` (auto-dropped on HTTP 400), shared keep-alive OkHttp + warm-up, per-step `⏱ model ms · device ms` log, `⚡ Pick` model picker (times each model; Test auto-selects fastest until user picks) | ✅ done (CI compile pending) |
 | 3 | Version bump → versionName 1.1.3 / versionCode 113 (CI tag `v1.1.3-gw-N`, asset `portal-glasswing-v1.1.3-gw-N-debug.apk`), README Hinglish note | ✅ done |
 | 4 | Push to main, stop | ongoing (har item ke baad push) |
-| 5 | **Kore voice** ("Kore se bolo"): Gemini Live voice Kore (port of nebula-one `kore/`: KoreSession, KoreMic, KoreSpeaker, KoreAudioRoute, echo gate) → tools `run_goal{goal}` / `stop_goal` → Glasswing brain loop; VOICE_COMMUNICATION mic + AEC/NS/AGC + MODE_IN_COMMUNICATION; Gemini key settings field (Keystore) | ⏳ pending |
+| 5 | **Kore voice** (`kore/`): port of nebula-one `KoreSpeaker`, `KoreAudioRoute`, `live/LiveClient|LiveProtocol|LiveEvent` + new `KoreSession` (threads, no coroutines), `KoreMic` (VOICE_COMMUNICATION → MIC, AEC+NS+AGC), `KoreVault` (Gemini key, Keystore AES-GCM), `KoreSettings` (Live model default `gemini-4-live`, echo gate ON, barge 6000, tail 300 ms), `KoreService` (FGS microphone), `KoreControls` ("🎤 Kore se bolo" + key field + model field, inside Nebula card). Tools: `run_goal{goal}` → `CustomProviderAgentService.start`, `stop_goal`, `goal_status`. Brain result → `CustomProviderAgentState.ResultListener` → Kore speaks one line; progress every ≥12 s / 3 steps. MODE_IN_COMMUNICATION + speaker, `MODIFY_AUDIO_SETTINGS` permission | ✅ done (CI compile pending, not device-tested) |
 
 ## 4. Latency causes found (brain loop, v1.1.2-gw-1)
 - Har step ke baad fixed `SETTLE_MS = 1500` sleep.
@@ -54,7 +54,10 @@
 ## 5. Known issues / gaps
 - Koi bhi change device pe test nahi hua (sandbox me Android SDK nahi). CI compile hi pehla check hai.
 - nebula.gg login token ko `nebulaportal://auth` pe redirect karta hai ya nahi — **unknown**; isliye manual "Nebula connected?" confirm fallback hai.
-- Gemini Live model name nebula-one jaisa (`gemini-4-live`) — agar Gemini reject kare to Kore card me model field badlo.
+- Gemini Live model name nebula-one jaisa (`gemini-4-live`) — agar Gemini reject kare to Nebula card ke "Live model" field me badlo.
+- Brain service ko Kore background se start karta hai: Android 12+ `startForegroundService` mana kare to `startService` fallback (Kore ka mic FGS process ko foreground rakhta hai); us case me brain ki apni notification nahi dikhegi.
+- `reasoning_effort` param gateway reject (HTTP 400) kare to client process-lifetime ke liye extras band kar deta hai.
+- Settle: screen na badle to ~0.7 s, badle to settle hote hi; cap 1.5 s.
 
 ## 6. Next steps
 1. CI run green hai ya nahi dekho (Actions tab). Fail ho to compile error fix karo.
