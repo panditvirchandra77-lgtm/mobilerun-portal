@@ -88,6 +88,7 @@ dependencies {
     implementation(libs.zxing.core)
     implementation(libs.mediapipe.tasks.audio)
     implementation(libs.androidx.security.crypto)
+    implementation(libs.androidx.browser)
     testImplementation(libs.junit)
     testImplementation(libs.json)
     testImplementation(libs.mockk)

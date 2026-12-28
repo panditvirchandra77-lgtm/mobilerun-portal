@@ -14,6 +14,7 @@
 | `app/src/main/AndroidManifest.xml` | services, activities, deep links |
 | `app/src/main/java/com/mobilerun/portal/ui/MainActivity.kt` | main screen; cards attach yahan hote hain (`customProviderContainer`, `skydiveContainer*`) |
 | `app/src/main/res/layout/activity_main.xml` | containers for cards |
+| `app/src/main/java/com/mobilerun/portal/nebula/` | Nebula card + sign-in (1.1.3) |
 | `app/src/main/java/com/mobilerun/portal/skydive/` | upstream "ChatGPT Skydive" (realtime ChatGPT voice). `ChatGptAccount.kt` = ChatGPT OAuth sign-in |
 | `app/src/main/java/com/mobilerun/portal/service/MobilerunAccessibilityService.kt` | a11y tree, `getVisibleElements()`, `getPhoneState()`, screenshot, `ActionDispatcher` |
 
@@ -36,7 +37,7 @@
 
 | # | Item | Status |
 |---|---|---|
-| 1 | Skydive (ChatGPT) card → **Nebula** card: "Sign in with Nebula" (Custom Tab → https://www.nebula.gg/login), deep link `nebulaportal://auth` callback, else manual "Nebula connected?" confirm, token in EncryptedSharedPreferences, Disconnect. ChatGPT path UI se hidden (code flag ke peeche). Talk = Glasswing/OpenClaw brain | ⏳ pending |
+| 1 | Skydive (ChatGPT) card → **Nebula** card (`nebula/NebulaCard.kt`, `NebulaConnect.kt`, `NebulaAuthCallbackActivity.kt`): "Sign in with Nebula" = Custom Tab → https://www.nebula.gg/login (fallback external browser), deep link `nebulaportal://auth?token=…` capture, else manual "Nebula connected?" button; token in EncryptedSharedPreferences (`nebula_connect_secure`); Disconnect. "Talk (Glasswing brain)" runs the OpenClaw brain with the saved goal. ChatGPT path hidden: `MainActivity.SHOW_CHATGPT_SKYDIVE = false`, SkydiveTile + SkydiveAssist `enabled=false` in manifest (code untouched). Dependency `androidx.browser:1.8.0` added | ✅ done (CI compile pending) |
 | 2 | Brain loop speed: compact elements (max 60, short kinds, 1-letter flags, dup labels dropped), history 6 steps, fixed 1.5 s sleep → settle-on-change (250 ms min, 1.5 s cap), unchanged screen → reuse screenshot + NOTE to model, batch up to 5 actions (`{"t","a":[..]}`), `max_tokens` 300 + `reasoning_effort: low` (auto-dropped on HTTP 400), shared keep-alive OkHttp + warm-up, per-step `⏱ model ms · device ms` log, `⚡ Pick` model picker (times each model; Test auto-selects fastest until user picks) | ✅ done (CI compile pending) |
 | 3 | Version bump → 1.1.3 (CI tag `v1.1.3-gw-N`), README Hinglish note | ⏳ pending |
 | 4 | Push to main, stop | ongoing (har item ke baad push) |

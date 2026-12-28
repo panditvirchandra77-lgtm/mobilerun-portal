@@ -76,6 +76,8 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
     private lateinit var binding: ActivityMainBinding
     private var customProviderCard: com.mobilerun.portal.customprovider.CustomProviderCard? = null
     private lateinit var skydiveCard: SkydiveCard
+    /** 1.1.3: the Nebula card takes the ChatGPT Skydive card's place (Skydive kept behind [SHOW_CHATGPT_SKYDIVE]). */
+    private lateinit var nebulaCard: com.mobilerun.portal.nebula.NebulaCard
 
     private var responseText: String = ""
 
@@ -149,6 +151,8 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
 
     // Constants for the position offset slider
     companion object {
+        /** 1.1.3: false = ChatGPT Skydive sign-in hidden; the Nebula card is shown in its place. */
+        const val SHOW_CHATGPT_SKYDIVE = false
         private const val TAG = "MainActivity"
         private const val DEFAULT_OFFSET = 0
         private const val MIN_OFFSET = -256
@@ -178,6 +182,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
             onRetryModels = { refreshTaskPromptUi(forceReloadModels = true) },
         )
         skydiveCard = SkydiveCard(this)
+        nebulaCard = com.mobilerun.portal.nebula.NebulaCard(this)
         customProviderCard = com.mobilerun.portal.customprovider.CustomProviderCard(this).also {
             it.attach(binding.customProviderContainer)
         }
@@ -345,6 +350,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
 
     override fun onDestroy() {
         skydiveCard.release()
+        nebulaCard.release()
         customProviderCard?.release()
         unregisterTaskPromptStateReceiver()
         deviceSignIn.dismiss()
@@ -374,7 +380,7 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
         }
         refreshTaskPromptUi()
         refreshCreditsBalance()
-        skydiveCard.render()
+        if (SHOW_CHATGPT_SKYDIVE) skydiveCard.render() else nebulaCard.render()
         syncTaskPromptPolling(immediate = true)
         consumePendingUpdateInstallResult()
         checkForUpdates()
@@ -546,10 +552,12 @@ class MainActivity : AppCompatActivity(), ConfigManager.ConfigChangeListener {
 
     private fun attachSkydiveCardToActiveContainer() {
         val production = ConfigManager.getInstance(this).productionMode
-        val shown = skydiveCard.supported
+        val shown = if (SHOW_CHATGPT_SKYDIVE) skydiveCard.supported else true
         binding.skydiveContainerProduction.visibility = if (shown && production) View.VISIBLE else View.GONE
         binding.skydiveContainerStandard.visibility = if (shown && !production) View.VISIBLE else View.GONE
-        if (shown) skydiveCard.attachTo(if (production) binding.skydiveContainerProduction else binding.skydiveContainerStandard)
+        if (!shown) return
+        val target = if (production) binding.skydiveContainerProduction else binding.skydiveContainerStandard
+        if (SHOW_CHATGPT_SKYDIVE) skydiveCard.attachTo(target) else nebulaCard.attachTo(target)
     }
 
     private fun attachTaskPromptCardToActiveContainer() {

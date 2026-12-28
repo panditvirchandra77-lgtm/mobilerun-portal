@@ -17,6 +17,7 @@ swiperefreshlayout = "1.1.0"
 zxing = "3.5.3"
 mediapipe = "1.4.0"
 securityCrypto = "1.0.0"
+browser = "1.8.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -35,6 +36,7 @@ androidx-swiperefreshlayout = { group = "androidx.swiperefreshlayout", name = "s
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 mediapipe-tasks-audio = { group = "com.google.mediapipe", name = "tasks-audio", version.ref = "mediapipe" }
 
+androidx-browser = { group = "androidx.browser", name = "browser", version.ref = "browser" }
 androidx-security-crypto = { group = "androidx.security", name = "security-crypto", version.ref = "securityCrypto" }
 
 [plugins]
