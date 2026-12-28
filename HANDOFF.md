@@ -37,7 +37,7 @@
 | # | Item | Status |
 |---|---|---|
 | 1 | Skydive (ChatGPT) card → **Nebula** card: "Sign in with Nebula" (Custom Tab → https://www.nebula.gg/login), deep link `nebulaportal://auth` callback, else manual "Nebula connected?" confirm, token in EncryptedSharedPreferences, Disconnect. ChatGPT path UI se hidden (code flag ke peeche). Talk = Glasswing/OpenClaw brain | ⏳ pending |
-| 2 | Brain loop speed: compact elements, history trim, no fixed 1.5 s wait, skip unchanged snapshot, batch actions, low max_tokens, keep-alive, per-step timing (model ms vs device ms), model picker (fastest default) | ⏳ pending |
+| 2 | Brain loop speed: compact elements (max 60, short kinds, 1-letter flags, dup labels dropped), history 6 steps, fixed 1.5 s sleep → settle-on-change (250 ms min, 1.5 s cap), unchanged screen → reuse screenshot + NOTE to model, batch up to 5 actions (`{"t","a":[..]}`), `max_tokens` 300 + `reasoning_effort: low` (auto-dropped on HTTP 400), shared keep-alive OkHttp + warm-up, per-step `⏱ model ms · device ms` log, `⚡ Pick` model picker (times each model; Test auto-selects fastest until user picks) | ✅ done (CI compile pending) |
 | 3 | Version bump → 1.1.3 (CI tag `v1.1.3-gw-N`), README Hinglish note | ⏳ pending |
 | 4 | Push to main, stop | ongoing (har item ke baad push) |
 | 5 | **Kore voice** ("Kore se bolo"): Gemini Live voice Kore (port of nebula-one `kore/`: KoreSession, KoreMic, KoreSpeaker, KoreAudioRoute, echo gate) → tools `run_goal{goal}` / `stop_goal` → Glasswing brain loop; VOICE_COMMUNICATION mic + AEC/NS/AGC + MODE_IN_COMMUNICATION; Gemini key settings field (Keystore) | ⏳ pending |

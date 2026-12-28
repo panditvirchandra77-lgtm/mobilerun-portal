@@ -43,8 +43,14 @@ class CustomProviderAgentService : Service() {
         private const val CHANNEL_ID = "custom_provider_agent"
         private const val NOTIFICATION_ID = 0x6C17
         const val MAX_STEPS = 30
-        private const val SETTLE_MS = 1500L
-        private const val MAX_ELEMENTS = 150
+        /** 1.1.3: no fixed 1.5 s sleep any more; wait until the screen changes and settles (cap). */
+        private const val SETTLE_MIN_MS = 250L
+        private const val SETTLE_MAX_MS = 1500L
+        private const val SETTLE_POLL_MS = 120L
+        private const val BATCH_GAP_MS = 350L
+        private const val MAX_BATCH = 5
+        private const val MAX_ELEMENTS = 60
+        private const val HISTORY_STEPS = 6
 
         fun start(context: Context, goal: String) {
             val i = Intent(context, CustomProviderAgentService::class.java)
@@ -72,21 +78,18 @@ class CustomProviderAgentService : Service() {
         private var activeClient: CustomProviderClient? = null
 
         val SYSTEM_PROMPT = """
-You are an Android phone-control agent running on the user's device. You get a GOAL, the history of your previous steps, and the CURRENT SCREEN as a list of UI elements:
-  [index] Class "text" @(centerX,centerY) flags
-Reply with EXACTLY ONE JSON object and nothing else (no markdown), shape:
-{"thought": "<short reasoning>", "action": {"type": "<type>", ...params}}
-Allowed actions:
-  {"type":"tap","index":N}                 tap element by its [index]
-  {"type":"tap","x":X,"y":Y}               tap screen coordinates (pixels)
-  {"type":"type","text":"...","clear":true} type into the focused field (tap the field first)
-  {"type":"swipe","direction":"up|down|left|right"}  scroll/swipe the screen ("up" moves content up = scroll down)
-  {"type":"swipe","x1":X,"y1":Y,"x2":X,"y2":Y,"duration":300}
-  {"type":"key","key":"back|home|enter|recents"}
-  {"type":"open_app","package":"com.example.app"}
-  {"type":"wait","seconds":2}
-  {"type":"done","summary":"<what was achieved or why it cannot be done>"}
-Rules: one action per reply; prefer tap by index; use open_app when you know the package; when the goal is complete or impossible, reply with done. Never ask the user questions.
+Android phone agent. Input: GOAL, recent STEPS, SCREEN as lines `[i] Kind "text" x,y flags` (flags: c=clickable e=editable s=scrollable on/off=checkbox).
+Reply ONLY one compact JSON object, no markdown:
+{"t":"<=10 words","a":[<1-5 actions>]}
+Actions:
+ {"type":"tap","index":N} | {"type":"tap","x":X,"y":Y}
+ {"type":"type","text":"..","clear":true}  (types into the focused field)
+ {"type":"swipe","direction":"up|down|left|right"}  (up = scroll down)
+ {"type":"key","key":"back|home|enter|recents"}
+ {"type":"open_app","package":"com.x.y"}
+ {"type":"wait","seconds":1}
+ {"type":"done","summary":".."}
+Batch several actions in "a" ONLY when sure the screen will not change between them (e.g. tap field, type, enter). Index taps refer to THIS screen, so put at most one index tap and put it first. Prefer open_app when the package is known. When finished or impossible: done. Never ask questions.
 """.trimIndent()
     }
 
@@ -181,6 +184,7 @@ Rules: one action per reply; prefer tap by index; use open_app when you know the
 
     private fun runLoop(goal: String) {
         val log = CustomProviderAgentState::log
+        CustomProviderAgentState.beginRun()
         try {
             val config = CustomProviderConfig(this)
             if (goal.isEmpty()) {
@@ -192,11 +196,17 @@ Rules: one action per reply; prefer tap by index; use open_app when you know the
             }
             val client = CustomProviderClient(base, config.apiKey, 60)
             activeClient = client
+            client.warmUp() // keep-alive TLS connection opens while the first screen is read
             val model = config.model
             val wantScreenshot = config.sendScreenshot
+            val maxTokens = config.maxTokens
+            val allowBatch = config.allowBatch
             log("Run: model=$model, goal=\"${goal.take(120)}\"")
 
             val history = mutableListOf<String>()
+            var prevSig: String? = null
+            var cachedShot: String? = null
+            val runStart = System.currentTimeMillis()
             for (step in 1..MAX_STEPS) {
                 if (stopRequested) { log("Stopped"); return }
 
@@ -206,29 +216,30 @@ Rules: one action per reply; prefer tap by index; use open_app when you know the
                     return
                 }
 
-                val elements = try {
-                    flatten(service.getVisibleElements())
-                } catch (e: Exception) {
-                    log("Step $step: could not read screen: ${e.message}")
-                    emptyList()
-                }
+                val tScreen = System.currentTimeMillis()
+                val elements = readElements(service, step)
+                val sig = signature(elements)
+                val unchanged = prevSig != null && sig == prevSig
                 val screen = describeScreen(service, elements)
 
                 var screenshotB64: String? = null
                 if (wantScreenshot) {
-                    screenshotB64 = takeScreenshot(service)
+                    // Same screen as last step: reuse the last screenshot instead of capturing again.
+                    screenshotB64 = if (unchanged && cachedShot != null) cachedShot else takeScreenshot(service)
+                    cachedShot = screenshotB64
                     if (screenshotB64 == null) log("Step $step: screenshot unavailable, continuing with tree only")
                 }
+                val screenMs = System.currentTimeMillis() - tScreen
 
                 val userText = buildString {
-                    append("GOAL: ").append(goal).append("\n\n")
-                    append("STEP ").append(step).append(" of ").append(MAX_STEPS).append("\n")
+                    append("GOAL: ").append(goal).append('\n')
+                    append("STEP ").append(step).append('/').append(MAX_STEPS).append('\n')
                     if (history.isNotEmpty()) {
-                        append("PREVIOUS STEPS:\n")
-                        history.takeLast(12).forEach { append("- ").append(it).append('\n') }
-                        append('\n')
+                        append("STEPS:\n")
+                        history.takeLast(HISTORY_STEPS).forEach { append(it).append('\n') }
                     }
-                    append("CURRENT SCREEN:\n").append(screen)
+                    if (unchanged) append("NOTE: last action did not change the screen; try something else.\n")
+                    append("SCREEN:\n").append(screen)
                 }
                 val messages = JSONArray().apply {
                     put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
@@ -247,47 +258,116 @@ Rules: one action per reply; prefer tap by index; use open_app when you know the
                     }
                 }
 
-                log("Step $step: thinking… (${elements.size} elements)")
+                log("Step $step: thinking… (${elements.size} el → ${screen.length} chars)")
+                val tModel = System.currentTimeMillis()
                 val reply = try {
-                    client.chat(model, messages)
+                    client.chat(model, messages, maxTokens)
                 } catch (e: Exception) {
                     if (stopRequested) { log("Stopped"); return }
-                    log("Step $step: model call failed: ${e.message}")
-                    history.add("step $step: model call failed")
+                    log("Step $step: model call failed after ${System.currentTimeMillis() - tModel} ms: ${e.message}")
+                    history.add("$step: model call failed")
                     if (step >= 2 && history.takeLast(3).count { it.contains("model call failed") } >= 3) {
                         log("Giving up after 3 consecutive model errors"); return
                     }
                     continue
                 }
+                val modelMs = System.currentTimeMillis() - tModel
                 if (stopRequested) { log("Stopped"); return }
 
-                val parsed = parseAction(reply)
+                val parsed = parseActions(reply)
                 if (parsed == null) {
-                    log("Step $step: could not parse reply: ${reply.take(160)}")
-                    history.add("step $step: invalid reply (must be one JSON object)")
+                    log("Step $step: could not parse reply (${modelMs} ms): ${reply.take(160)}")
+                    history.add("$step: invalid reply (must be one JSON object)")
                     continue
                 }
-                val (thought, action) = parsed
+                val (thought, all) = parsed
+                val actions = if (allowBatch) all.take(MAX_BATCH) else all.take(1)
                 if (thought.isNotBlank()) log("Step $step: ${thought.take(200)}")
-                val type = action.optString("type").lowercase()
-                if (type == "done") {
-                    log("DONE: ${action.optString("summary").take(400)}")
+
+                val tAct = System.currentTimeMillis()
+                var finished = false
+                val results = mutableListOf<String>()
+                for ((i, action) in actions.withIndex()) {
+                    if (stopRequested) break
+                    val type = action.optString("type").lowercase()
+                    if (type == "done") {
+                        log("DONE: ${action.optString("summary").take(400)}")
+                        CustomProviderAgentState.finishedWith(action.optString("summary").take(400))
+                        finished = true
+                        break
+                    }
+                    // Index taps belong to the screen the model saw; skip them once the screen moved.
+                    if (i > 0 && action.has("index") && signature(readElements(service, step)) != sig) {
+                        results.add("$type skipped (screen changed)")
+                        break
+                    }
+                    val result = execute(service, action, elements)
+                    results.add("$type ${action.toCompactParams()} -> $result")
+                    if (result.startsWith("error")) break
+                    if (i < actions.size - 1) sleepInterruptibly(BATCH_GAP_MS)
+                }
+                if (finished) {
+                    log("Total ${(System.currentTimeMillis() - runStart) / 1000.0}s in $step step(s)")
                     return
                 }
-                val result = execute(service, action, elements)
-                log("Step $step: $type ${action.toCompactParams()} -> $result")
-                history.add("step $step: $type ${action.toCompactParams()} -> $result")
-                sleepInterruptibly(SETTLE_MS)
+                val settleMs = waitForSettle(service, sig)
+                val actMs = System.currentTimeMillis() - tAct
+                val line = results.joinToString("; ")
+                log("Step $step: $line")
+                log("Step $step ⏱ model ${modelMs}ms · device ${screenMs + actMs}ms (screen ${screenMs}, act ${actMs - settleMs}, settle ${settleMs})")
+                history.add("$step: ${line.take(160)}")
+                prevSig = sig
             }
             log("Reached max steps ($MAX_STEPS)")
+            CustomProviderAgentState.finishedWith("max steps reached")
         } catch (e: Throwable) {
             Log.e(TAG, "agent loop crashed", e)
             log("Agent error: ${e.message}")
+            CustomProviderAgentState.finishedWith("error: ${e.message}")
         } finally {
+            CustomProviderAgentState.endRun()
             activeClient = null
             val main = android.os.Handler(mainLooper)
             main.post { finish() }
         }
+    }
+
+    private fun readElements(service: MobilerunAccessibilityService, step: Int): List<ElementNode> =
+        try {
+            flatten(service.getVisibleElements())
+        } catch (e: Exception) {
+            CustomProviderAgentState.log("Step $step: could not read screen: ${e.message}")
+            emptyList()
+        }
+
+    /** Cheap fingerprint of what is on screen (index, text, position of every listed node). */
+    private fun signature(elements: List<ElementNode>): String {
+        var h = 17L
+        for (e in elements) {
+            if (e.overlayIndex <= 0) continue
+            h = h * 31 + e.overlayIndex
+            h = h * 31 + e.text.hashCode()
+            h = h * 31 + e.rect.centerX()
+            h = h * 31 + e.rect.centerY()
+        }
+        return "${elements.size}:$h"
+    }
+
+    /**
+     * Replaces the old fixed 1.5 s sleep: returns as soon as the screen differs from [before] and
+     * stays the same for one poll, or after SETTLE_MAX_MS. Returns the time waited.
+     */
+    private fun waitForSettle(service: MobilerunAccessibilityService, before: String): Long {
+        val t0 = System.currentTimeMillis()
+        sleepInterruptibly(SETTLE_MIN_MS)
+        var last: String? = null
+        while (!stopRequested && System.currentTimeMillis() - t0 < SETTLE_MAX_MS) {
+            val now = try { signature(flatten(service.getVisibleElements())) } catch (_: Exception) { break }
+            if (now != before && now == last) break
+            last = now
+            sleepInterruptibly(SETTLE_POLL_MS)
+        }
+        return System.currentTimeMillis() - t0
     }
 
     private fun sleepInterruptibly(ms: Long) {
@@ -318,37 +398,63 @@ Rules: one action per reply; prefer tap by index; use open_app when you know the
         return out
     }
 
+    private fun shortKind(className: String): String {
+        val c = className.substringAfterLast('.')
+        return when {
+            c.contains("Button") -> "Btn"
+            c.contains("EditText") -> "Edit"
+            c.contains("CheckBox") || c.contains("Switch") || c.contains("Toggle") -> "Chk"
+            c.contains("Image") -> "Img"
+            c.contains("TextView") -> "Txt"
+            c.contains("RecyclerView") || c.contains("ListView") || c.contains("ScrollView") -> "List"
+            c.contains("Layout") || c == "View" || c.contains("ViewGroup") -> "View"
+            else -> c.take(12)
+        }
+    }
+
+    /**
+     * 1.1.3 compact screen: only visible nodes that are interactive or carry text, short kind names,
+     * one-letter flags, text cut to 40 chars, duplicate labels dropped, max MAX_ELEMENTS lines.
+     */
     private fun describeScreen(service: MobilerunAccessibilityService, elements: List<ElementNode>): String {
         val sb = StringBuilder()
         try {
             val st = service.getPhoneState()
-            sb.append("app: ").append(st.appName ?: "?").append(" (").append(st.packageName ?: "?").append(")")
-            sb.append(", keyboard: ").append(if (st.keyboardVisible) "visible" else "hidden")
+            sb.append("app ").append(st.packageName ?: "?")
+            if (st.keyboardVisible) sb.append(", keyboard up")
             val b = service.getScreenBounds()
-            sb.append(", screen: ").append(b.width()).append('x').append(b.height()).append('\n')
+            sb.append(", ").append(b.width()).append('x').append(b.height()).append('\n')
         } catch (_: Exception) {
         }
+        val seenText = HashSet<String>()
         var count = 0
+        var skipped = 0
         for (e in elements) {
             if (e.overlayIndex <= 0) continue
             val info = e.nodeInfo
             val clickable = try { info.isClickable || info.isLongClickable } catch (_: Exception) { false }
             val editable = try { info.isEditable } catch (_: Exception) { false }
             val scrollable = try { info.isScrollable } catch (_: Exception) { false }
-            val checked = try { if (info.isCheckable) (if (info.isChecked) " checked" else " unchecked") else "" } catch (_: Exception) { "" }
-            val text = e.text.replace('\n', ' ').take(60)
-            if (!clickable && !editable && !scrollable && text.isBlank()) continue
-            sb.append('[').append(e.overlayIndex).append("] ")
-                .append(e.className.substringAfterLast('.'))
-                .append(" \"").append(text).append("\" @(")
-                .append(e.rect.centerX()).append(',').append(e.rect.centerY()).append(')')
-            if (clickable) sb.append(" clickable")
-            if (editable) sb.append(" editable")
-            if (scrollable) sb.append(" scrollable")
+            val visible = try { info.isVisibleToUser } catch (_: Exception) { true }
+            if (!visible) continue
+            val checked = try { if (info.isCheckable) (if (info.isChecked) " on" else " off") else "" } catch (_: Exception) { "" }
+            val text = e.text.replace('\n', ' ').trim().take(40)
+            val interactive = clickable || editable || scrollable
+            if (!interactive && text.isBlank()) continue
+            // A plain label repeating text already listed (usually the child of a button) adds nothing.
+            if (!interactive && !seenText.add(text)) continue
+            if (interactive && text.isNotBlank()) seenText.add(text)
+            if (count >= MAX_ELEMENTS) { skipped++; continue }
+            sb.append('[').append(e.overlayIndex).append("] ").append(shortKind(e.className))
+            if (text.isNotBlank()) sb.append(" \"").append(text).append('"')
+            sb.append(' ').append(e.rect.centerX()).append(',').append(e.rect.centerY())
+            val flags = (if (clickable) "c" else "") + (if (editable) "e" else "") + (if (scrollable) "s" else "")
+            if (flags.isNotEmpty()) sb.append(' ').append(flags)
             sb.append(checked).append('\n')
-            if (++count >= MAX_ELEMENTS) { sb.append("… (truncated)\n"); break }
+            count++
         }
-        if (count == 0) sb.append("(no accessible elements; consider a screenshot or coordinates)\n")
+        if (skipped > 0) sb.append("(+").append(skipped).append(" more, scroll to see)\n")
+        if (count == 0) sb.append("(no accessible elements; use coordinates or a screenshot)\n")
         return sb.toString()
     }
 
@@ -363,16 +469,25 @@ Rules: one action per reply; prefer tap by index; use open_app when you know the
 
     // ---------------------------------------------------------------- actions
 
-    internal fun parseAction(reply: String): Pair<String, JSONObject>? {
+    /** Accepts {"t","a":[...]} (1.1.3), {"thought","action":{}} (old) or a bare action. */
+    internal fun parseActions(reply: String): Pair<String, List<JSONObject>>? {
         val text = reply.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
         val start = text.indexOf('{')
         val end = text.lastIndexOf('}')
         if (start < 0 || end <= start) return null
         return try {
             val obj = JSONObject(text.substring(start, end + 1))
-            val action = obj.optJSONObject("action")
-                ?: if (obj.has("type")) obj else return null
-            obj.optString("thought", "") to action
+            val thought = obj.optString("t", obj.optString("thought", ""))
+            val list = mutableListOf<JSONObject>()
+            val arr = obj.optJSONArray("a") ?: obj.optJSONArray("actions")
+            if (arr != null) {
+                for (i in 0 until arr.length()) arr.optJSONObject(i)?.let { list.add(it) }
+            } else {
+                val single = obj.optJSONObject("a") ?: obj.optJSONObject("action")
+                    ?: if (obj.has("type")) obj else null
+                if (single != null) list.add(single)
+            }
+            if (list.isEmpty()) null else thought to list
         } catch (_: Exception) {
             null
         }

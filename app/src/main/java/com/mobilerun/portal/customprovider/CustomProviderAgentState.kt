@@ -29,6 +29,38 @@ object CustomProviderAgentState {
         notifyListeners()
     }
 
+    /** Called with the final summary of every run (done text, "stopped", error). Any thread. */
+    fun interface ResultListener {
+        fun onResult(summary: String)
+    }
+
+    private val resultListeners = CopyOnWriteArraySet<ResultListener>()
+
+    @Volatile
+    private var reported = true
+
+    @Volatile
+    var lastResult: String = ""
+        private set
+
+    fun addResultListener(l: ResultListener) { resultListeners.add(l) }
+    fun removeResultListener(l: ResultListener) { resultListeners.remove(l) }
+
+    fun beginRun() { reported = false; lastResult = "" }
+
+    fun finishedWith(summary: String) {
+        if (reported) return
+        reported = true
+        lastResult = summary
+        resultListeners.forEach { runCatching { it.onResult(summary) } }
+    }
+
+    /** Ends a run; reports "stopped" if the loop ended without a result. */
+    fun endRun() { finishedWith("stopped before finishing") }
+
+    /** Latest log lines (for short spoken progress). */
+    fun tail(n: Int): List<String> = synchronized(lines) { lines.toList().takeLast(n) }
+
     fun log(line: String) {
         synchronized(lines) {
             lines.addLast("${timeFmt.format(Date())} $line")

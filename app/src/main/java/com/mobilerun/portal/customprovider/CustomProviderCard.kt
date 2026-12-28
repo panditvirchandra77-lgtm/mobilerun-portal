@@ -17,6 +17,7 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.mobilerun.portal.R
 import java.util.concurrent.Executors
 
@@ -35,6 +36,8 @@ class CustomProviderCard(private val activity: Activity) {
     private lateinit var modelInput: EditText
     private lateinit var goalInput: EditText
     private lateinit var screenshotCheck: CheckBox
+    private lateinit var batchCheck: CheckBox
+    private lateinit var maxTokensInput: EditText
     private lateinit var testStatus: TextView
     private lateinit var runButton: Button
     private lateinit var stopButton: Button
@@ -115,7 +118,7 @@ class CustomProviderCard(private val activity: Activity) {
         }
         card.addView(col)
 
-        col.addView(label("Custom Provider (own brain)", 16f, bold = true).apply {
+        col.addView(label("Glasswing brain (OpenClaw)", 16f, bold = true).apply {
             (layoutParams as LinearLayout.LayoutParams).topMargin = 0
         })
         col.addView(label("Run an on-device agent with your own OpenAI-compatible endpoint. Mobilerun cloud is not used.", 12f).apply {
@@ -135,8 +138,24 @@ class CustomProviderCard(private val activity: Activity) {
         col.addView(apiKeyInput)
 
         col.addView(label("Model"))
-        modelInput = input(CustomProviderConfig.DEFAULT_MODEL, config.model, InputType.TYPE_CLASS_TEXT)
-        col.addView(modelInput)
+        val modelRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+        modelInput = input(CustomProviderConfig.DEFAULT_MODEL, config.model, InputType.TYPE_CLASS_TEXT).apply {
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f)
+        }
+        modelRow.addView(modelInput)
+        modelRow.addView(button("⚡ Pick") { pickModel(autoApply = false) })
+        col.addView(modelRow)
+
+        col.addView(label("Max reply tokens per step (0 = no limit)"))
+        maxTokensInput = input(CustomProviderConfig.DEFAULT_MAX_TOKENS.toString(), config.maxTokens.toString(), InputType.TYPE_CLASS_NUMBER)
+        col.addView(maxTokensInput)
+
+        batchCheck = CheckBox(activity).apply {
+            text = "Allow several actions per step (faster)"
+            isChecked = config.allowBatch
+            setTextColor(color(R.color.text_white))
+        }
+        col.addView(batchCheck)
 
         screenshotCheck = CheckBox(activity).apply {
             text = "Send screenshot each step (vision models)"
@@ -183,7 +202,11 @@ class CustomProviderCard(private val activity: Activity) {
 
     private fun save(): Boolean {
         config.baseUrl = baseUrlInput.text.toString().ifBlank { CustomProviderConfig.DEFAULT_BASE_URL }
-        config.model = modelInput.text.toString()
+        val typed = modelInput.text.toString().trim()
+        if (typed.isNotEmpty() && typed != config.model) config.modelUserSet = true
+        config.model = typed
+        config.maxTokens = maxTokensInput.text.toString().trim().toIntOrNull() ?: CustomProviderConfig.DEFAULT_MAX_TOKENS
+        config.allowBatch = batchCheck.isChecked
         config.goal = goalInput.text.toString()
         config.sendScreenshot = screenshotCheck.isChecked
         val key = apiKeyInput.text.toString().trim()
@@ -211,7 +234,66 @@ class CustomProviderCard(private val activity: Activity) {
             } catch (e: Exception) {
                 "❌ ${e.javaClass.simpleName}: ${e.message}"
             }
-            main.post { testStatus.text = msg }
+            main.post {
+                testStatus.text = msg
+                // Until the user picks a model by hand, Test also selects the fastest one.
+                if (msg.startsWith("✅") && !config.modelUserSet) pickModel(autoApply = true)
+            }
+        }
+    }
+
+    /**
+     * Model picker: lists GET /models, times a 1-token reply from each (in parallel) and offers
+     * them fastest first. [autoApply] just selects the fastest without a dialog.
+     */
+    private fun pickModel(autoApply: Boolean) {
+        save()
+        val base = config.baseUrl
+        val key = config.apiKey
+        testStatus.text = "Timing models…"
+        io.execute {
+            val client = CustomProviderClient(base, key, 20)
+            val ids = client.listModels()
+            if (ids.isEmpty()) {
+                main.post { testStatus.text = "❌ No models from $base/models" }
+                return@execute
+            }
+            val times = java.util.concurrent.ConcurrentHashMap<String, Long>()
+            val threads = ids.take(12).map { id ->
+                Thread { times[id] = client.ping(id) }.also { it.start() }
+            }
+            threads.forEach { runCatching { it.join(25_000) } }
+            val ranked = ids.take(12).sortedBy { id -> times[id]?.takeIf { it >= 0 } ?: Long.MAX_VALUE }
+            main.post {
+                val fastest = ranked.firstOrNull { (times[it] ?: -1) >= 0 }
+                if (fastest == null) {
+                    testStatus.text = "❌ No model answered"
+                    return@post
+                }
+                if (autoApply) {
+                    config.model = fastest
+                    modelInput.setText(fastest)
+                    testStatus.text = "⚡ Fastest model selected: $fastest (${times[fastest]} ms)"
+                    return@post
+                }
+                val labels = ranked.map { id ->
+                    val t = times[id] ?: -1
+                    if (t >= 0) "$id — $t ms" else "$id — no answer"
+                }.toTypedArray()
+                testStatus.text = "Fastest: $fastest (${times[fastest]} ms)"
+                MaterialAlertDialogBuilder(activity)
+                    .setTitle("Pick model (fastest first)")
+                    .setSingleChoiceItems(labels, ranked.indexOf(config.model).takeIf { it >= 0 } ?: 0) { d, which ->
+                        val id = ranked[which]
+                        config.model = id
+                        config.modelUserSet = true
+                        modelInput.setText(id)
+                        testStatus.text = "Model: $id"
+                        d.dismiss()
+                    }
+                    .setNegativeButton("Close", null)
+                    .show()
+            }
         }
     }
 

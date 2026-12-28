@@ -21,6 +21,10 @@ class CustomProviderConfig(context: Context) {
         private const val KEY_GOAL = "goal"
         private const val KEY_SCREENSHOT = "send_screenshot"
         private const val KEY_API_KEY = "api_key"
+        private const val KEY_MODEL_USER_SET = "model_user_set"
+        private const val KEY_MAX_TOKENS = "max_tokens"
+        private const val KEY_BATCH = "allow_batch"
+        const val DEFAULT_MAX_TOKENS = 300
         const val DEFAULT_BASE_URL = "https://nebula-claw.tailed4b62.ts.net/v1"
         const val DEFAULT_MODEL = "openclaw/main"
     }
@@ -53,6 +57,21 @@ class CustomProviderConfig(context: Context) {
     var model: String
         get() = prefs.getString(KEY_MODEL, DEFAULT_MODEL)?.takeIf { it.isNotBlank() } ?: DEFAULT_MODEL
         set(value) = prefs.edit().putString(KEY_MODEL, value.trim()).apply()
+
+    /** True once the user picked a model by hand; until then the picker may set the fastest one. */
+    var modelUserSet: Boolean
+        get() = prefs.getBoolean(KEY_MODEL_USER_SET, false)
+        set(value) = prefs.edit().putBoolean(KEY_MODEL_USER_SET, value).apply()
+
+    /** Reply cap per step (short JSON). 0 = do not send max_tokens. */
+    var maxTokens: Int
+        get() = prefs.getInt(KEY_MAX_TOKENS, DEFAULT_MAX_TOKENS)
+        set(value) = prefs.edit().putInt(KEY_MAX_TOKENS, value.coerceIn(0, 4000)).apply()
+
+    /** Let the model return several actions in one step. */
+    var allowBatch: Boolean
+        get() = prefs.getBoolean(KEY_BATCH, true)
+        set(value) = prefs.edit().putBoolean(KEY_BATCH, value).apply()
 
     var goal: String
         get() = prefs.getString(KEY_GOAL, "") ?: ""
